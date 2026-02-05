@@ -1,0 +1,68 @@
+
+
+## 背景
+使用Canal进行数据同步，不支持根据某些字段进行过滤，所有的数据变更都同步到了Kafka中。
+很多场景中我们并不关心所有字段的变更，只关系某些字段的变更。
+
+## Debezium
+Debezium是Kafka Connect的一个Connector，负责读取MySQL的binlog，并把数据交给Kafka Connect Source。
+数据过滤的实现依赖的是Kafka Connect的Filter。
+
+## 遇到的问题
+1. 使用官方镜像，经常遇到Filter类找不到的问题
+2. 问题1解决后，还会遇到condition、script不对的问题
+经过一番折腾，终于找到了正确的使用方式，我把docker-compose相关的配置放在下面，直接用就好了。
+
+## docker-compose.yaml文件
+```yaml
+debezium:
+    image: quay.io/debezium/connect:3.4
+    container_name: debezium
+    ports:
+      - "8083:8083"
+    environment:
+      BOOTSTRAP_SERVERS: "192.168.xx.xxx:9092"
+      GROUP_ID: "debezium-mysql-group"
+      CONFIG_STORAGE_TOPIC: "debezium_config"
+      OFFSET_STORAGE_TOPIC: "debezium_offset"
+      STATUS_STORAGE_TOPIC: "debezium_status"
+    restart: always
+    volumes:
+      - ./debezium/plugin/debezium-scripting-3.4.0.Final.jar:/kafka/connect/debezium-connector-mysql/debezium-scripting-3.4.0.Final.jar
+      - ./debezium/plugin/groovy-3.0.25.jar:/kafka/connect/debezium-connector-mysql/groovy-3.0.25.jar
+      - ./debezium/plugin/groovy-jsr223-4.0.30.jar:/kafka/connect/debezium-connector-mysql/groovy-jsr223-4.0.30.jar
+```
+
+## 数据同步json示例
+
+```json
+{
+  "name": "device-data",
+  "config": {
+    "connector.class": "io.debezium.connector.mysql.MySqlConnector",
+    "tasks.max": "1",
+    "database.hostname": "192.168.xx.xxx",
+    "database.port": "3306",
+    "database.user": "root",
+    "database.password": "123456",
+    "database.server.id": "18404",
+    "database.server.name": "mysql-serve-1r",
+    "include.schema.changes": "true",
+    "topic.prefix": "mysql",
+    "table.include.list": "demo.students",
+    "snapshot.mode": "initial",
+    "schema.history.internal.kafka.topic": "debezium_schema_history",
+    "schema.history.internal.kafka.bootstrap.servers": "192.168.52.113:9092",
+    "transforms": "filter",
+    "transforms.filter.type": "io.debezium.transforms.Filter",
+    "transforms.filter.language": "jsr223.groovy",
+    "transforms.filterStatus.negate": "true",
+    "transforms.filter.condition": "value.op == 'u' && value.before.name != value.after.name",
+    "transforms.filter.include.headers": "true",
+    "transforms.filter.applyDuringSnapshot": "false",
+   "errors.tolerance": "all",
+"errors.log.enable": true,
+"errors.deadletterqueue.topic.name": "dlq-topic"
+  }
+}
+```
